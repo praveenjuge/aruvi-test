@@ -1,0 +1,51 @@
+import { AccountsApi, Api } from "@aruvi/api/Api"
+import { ApiTokens } from "@aruvi/core/account/ApiTokens"
+import { InstanceSettings } from "@aruvi/core/account/InstanceSettings"
+import { Email } from "@aruvi/core/account/Email"
+import { Registration } from "@aruvi/core/account/Registration"
+import { Usage } from "@aruvi/core/account/Usage"
+import { AiAdmin } from "@aruvi/core/ai/AiAdmin"
+import { AccountsDatabase } from "@aruvi/core/Database"
+import { PlatformLive } from "@aruvi/core/Platform"
+import { Secrets } from "@aruvi/core/Secrets"
+import { Effect, Layer } from "effect"
+import { HttpRouter, HttpServerResponse } from "effect/http"
+import { HttpApiBuilder, OpenApi } from "effect/http-api"
+import { AgentTokens } from "./AgentTokens.ts"
+import { Auth } from "./Auth.ts"
+import { ConnectedAgents } from "./ConnectedAgents.ts"
+import { AccountHandlers } from "./http/AccountHandlers.ts"
+import { AdminHandlers } from "./http/AdminHandlers.ts"
+import { AuthorizationLive } from "./http/AuthorizationLive.ts"
+import { AuthRoutes } from "./http/AuthRoutes.ts"
+import { EventsRoute } from "./http/EventsRoute.ts"
+import { HealthRoute } from "./http/HealthRoute.ts"
+import { ApiEtags, ExtensionCors, SecurityHeaders } from "./http/ResponseMiddleware.ts"
+import { SessionHandlers } from "./http/SessionHandlers.ts"
+import { SignedIn } from "./http/SignedIn.ts"
+import { VisitRoute } from "./http/VisitRoute.ts"
+import { Sessions } from "./Sessions.ts"
+
+const ApiRoutes = HttpApiBuilder.layer(AccountsApi).pipe(
+  Layer.provide([SessionHandlers, AccountHandlers, AdminHandlers]),
+  Layer.provide(AuthorizationLive)
+)
+
+const OpenApiRoute = HttpRouter.add("GET", "/api/v1/openapi.json", Effect.sync(() => HttpServerResponse.jsonUnsafe(OpenApi.fromApi(Api))))
+
+export const AddressServices = Layer.mergeAll(ConnectedAgents.layer, Sessions.layer, SignedIn.layer).pipe(
+  Layer.provideMerge(AgentTokens.layer),
+  Layer.provideMerge(Auth.layer)
+)
+
+export const AccountsRoutes = Layer.mergeAll(ApiRoutes, OpenApiRoute, AuthRoutes, EventsRoute, HealthRoute, VisitRoute, ApiEtags, ExtensionCors, SecurityHeaders).pipe(
+  Layer.provideMerge(AddressServices)
+)
+
+export const AccountsServices = Layer.mergeAll(AiAdmin.layer, ApiTokens.layer, Email.layer, Registration.layer).pipe(
+  Layer.provideMerge(Usage.layer),
+  Layer.provideMerge(InstanceSettings.layer),
+  Layer.provideMerge(AccountsDatabase),
+  Layer.provideMerge(Secrets.layer),
+  Layer.provideMerge(PlatformLive)
+)

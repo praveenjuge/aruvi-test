@@ -1,0 +1,43 @@
+---
+title: Account and data
+description: Language, shortcuts, sign-ins, and taking your library with you.
+sidebar:
+  icon: circle-user
+---
+
+## Language
+
+Aruvi speaks English, Spanish, German, French, Portuguese, Japanese and Tamil. It follows your browser's language, or pick one in **Settings › Account** for this browser. Languages other than English are machine-translated, so some words may be off.
+
+Your saved links, tags and notes stay as you wrote them. The command line, these docs, shared pages and activity entries stay in English.
+
+## Keyboard
+
+Press `?` anywhere for every shortcut, or choose **Keyboard shortcuts** in Settings. The ones to know:
+
+| Key | Does |
+| --- | --- |
+| ⌘K | Command palette |
+| `/` | Search |
+| `n` | Add something |
+| `j` / `k`, `o` | Next / previous, open |
+| `x`, `t`, `m`, `#` | Select, tag, move, trash |
+| ⌘Z | Undo |
+
+## Sign-ins
+
+**Settings › Account** lists every browser signed in to your account. Sign out any you don't recognize, or all but this one. Sessions end after two weeks without use.
+
+Change your **Password** in the same place. It asks for the password you have now, and signs out your other devices. Agents stay connected. Forgot it? Choose **Forgot your password?** on the sign-in page, and Aruvi emails you a link.
+
+Sign-ins, wrong passwords, password changes and newly connected agents show in **Settings › Activity**, so anything you didn't do stands out.
+
+## Your data
+
+**Settings › Data** shows how much room your library takes: images and PDFs, page snapshots, page text, and your items with their search index. What sits in the trash shows on its own line.
+
+**Export** gives you everything as Markdown with original files and page snapshots, or as a bookmarks file. **For another app** has Logseq pages, a CSV that Notion imports as a database, and Read later as an EPUB for an e-reader. To keep a Markdown folder up to date instead, use [`aruvi sync`](/cli#sync-to-a-markdown-folder). **Delete account**, in **Settings › Account**, removes your account and library for good.
+
+### On an e-reader
+
+E-reader apps that read OPDS catalogs, such as KOReader, Thorium and Moon+ Reader, can download Read later and each folder as a book. Add a catalog at `https://your-aruvi/opds`, with any user name and a [personal API token](/api) as the password. A read-only token is enough. A book holds the newest 100 items.

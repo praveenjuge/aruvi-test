@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aruvi-test",
+  "main": "apps/worker/src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // The job queue's timers would otherwise keep the library in memory, and billed, all day. Its alarm wakes it instead.
+  "compatibility_flags": ["nodejs_compat", "durable_object_io_tasks_do_not_prevent_eviction"],
+  // One object has everyone's accounts. Each person's library is an object with a database of its own, and another holds their open tabs' connections, so the library can sleep.
+  "durable_objects": {
+    "bindings": [{ "name": "ACCOUNTS", "class_name": "Accounts" }, { "name": "LIBRARIES", "class_name": "Library" }, { "name": "TABS", "class_name": "Tabs" }],
+    // A library in use would otherwise run the old version for five minutes, with the new web app already talking to it.
+    "code_update_strategy": { "mode": "deferred", "max_delay": 30 }
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Accounts", "Library", "Tabs"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "aruvi-files-test","preview_bucket_name": "aruvi-files-test" }],
+  "send_email": [{ "name": "EMAIL" }],
+  "ai": { "binding": "AI" },
+  // Cloudflare serves the web app and the API reference itself. Only these paths reach the Worker.
+  "assets": {
+    "directory": "apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/", "/api/*", "!/api/v1/docs", "/mcp", "/s/*", "/opds", "/opds/*", "/.well-known/*", "/health"]
+  },
+  // Defuddle's Markdown writer picks its browser build here, which needs a `document`. This build asks for a parser, and gets the one Aruvi already has.
+  "alias": {
+    // Defuddle would otherwise bring a second copy, and that of everything it needs.
+    "linkedom": "./packages/core/node_modules/linkedom/esm/index.js",
+    "turndown": "./packages/core/node_modules/turndown/lib/turndown.es.js",
+    "@mixmark-io/domino": "./packages/core/src/extract/MarkdownParser.ts"
+  },
+  "minify": true,
+  // Function names are only for stack traces, and take 5% of the Worker.
+  "keep_names": false,
+  // The owner adds ADMIN_EMAIL and EMAIL_FROM in the dashboard. A deploy would otherwise wipe them.
+  "keep_vars": true,
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true }
+}

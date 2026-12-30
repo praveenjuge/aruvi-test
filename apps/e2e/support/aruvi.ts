@@ -1,0 +1,270 @@
+import { spawn } from "node:child_process"
+import * as NodeFs from "node:fs"
+import * as NodeNet from "node:net"
+import * as NodeOs from "node:os"
+import * as NodePath from "node:path"
+import * as NodeZlib from "node:zlib"
+import { createAccount, localAdminEmail, localPassword } from "../../../tooling/scripts/local.ts"
+
+export const root = NodePath.resolve(import.meta.dirname, "../../..")
+export const password = localPassword
+export const bundleDir = NodePath.join(root, "dist/e2e-worker")
+export const adminEmail = localAdminEmail
+
+let counter = 0
+export const uniqueEmail = (label: string) => `${label}-${Date.now()}-${process.pid}-${++counter}@aruvi.test`
+
+/**
+ * Aruvi trusts loopback as a proxy, so a forwarded address makes each request
+ * look like its own visitor to the sign-in rate limiter.
+ */
+export const visitorIp = () => `198.18.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`
+
+type Init = Omit<RequestInit, "body"> & { readonly body?: unknown }
+
+export interface Person {
+  readonly origin: string
+  readonly email: string
+  readonly cookies: ReadonlyArray<{ readonly name: string; readonly value: string }>
+  readonly fetch: (path: string, init?: RequestInit) => Promise<Response>
+  readonly json: <T = any>(path: string, init?: Init) => Promise<{ status: number; body: T }>
+}
+
+const cookiesOf = (response: Response) =>
+  response.headers.getSetCookie().map((header) => {
+    const [pair] = header.split(";")
+    const [name, ...value] = pair!.split("=")
+    return { name: name!.trim(), value: value.join("=") }
+  }).filter((cookie) => cookie.value !== "")
+
+export const visitor = (origin: string) => {
+  const jar = new Map<string, string>()
+  const ip = visitorIp()
+  const doFetch = async (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    if (jar.size > 0 && !headers.has("cookie")) headers.set("cookie", [...jar].map(([k, v]) => `${k}=${v}`).join("; "))
+    if (!headers.has("origin")) headers.set("origin", origin)
+    headers.set("x-forwarded-for", ip)
+    const response = await fetch(path.startsWith("http") ? path : origin + path, { ...init, headers, redirect: "manual" })
+    for (const cookie of cookiesOf(response)) jar.set(cookie.name, cookie.value)
+    return response
+  }
+  const json = async <T = any>(path: string, init: Init = {}) => {
+    const { body, ...rest } = init
+    const headers = new Headers(rest.headers)
+    if (body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
+    const response = await doFetch(path, { ...rest, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    const text = await response.text()
+    return { status: response.status, body: (text === "" ? undefined : JSON.parse(text)) as T }
+  }
+  return { fetch: doFetch, json, cookies: () => [...jar].map(([name, value]) => ({ name, value })) }
+}
+
+const person = (origin: string, email: string, client: ReturnType<typeof visitor>): Person => ({
+  origin,
+  email,
+  cookies: client.cookies(),
+  fetch: client.fetch,
+  json: client.json
+})
+
+export const signUp = async (origin: string, email = uniqueEmail("person")): Promise<Person> => {
+  await createAccount(origin, email, password, { "x-forwarded-for": visitorIp() })
+  return signIn(origin, email)
+}
+
+export const signIn = async (origin: string, email: string): Promise<Person> => {
+  const client = visitor(origin)
+  const response = await client.json("/api/auth/sign-in/email", { method: "POST", body: { email, password } })
+  if (response.status !== 200) throw new Error(`Signing in ${email} failed: ${response.status} ${JSON.stringify(response.body)}`)
+  return person(origin, email, client)
+}
+
+export const admin = async (origin: string): Promise<Person> => {
+  const { registration } = (await visitor(origin).json("/api/v1/session")).body
+  // Another worker may be doing the same at this moment. Then the account is there, but registration may not be open yet.
+  const made = registration === "admin"
+    ? await signUp(origin, adminEmail).catch(() => signIn(origin, adminEmail))
+    : await signIn(origin, adminEmail)
+  await openRegistration(made)
+  return made
+}
+
+export const openRegistration = async (admin: Person) => {
+  const { status } = await admin.json("/api/v1/admin/limits", { method: "PATCH", body: { signup: "open" } })
+  if (status !== 200) throw new Error(`Opening registration failed: ${status}`)
+}
+
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const server = NodeNet.createServer()
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address() as NodeNet.AddressInfo
+      server.close(() => resolve(port))
+    })
+  })
+
+export const startAruvi = async (env: Record<string, string> = {}) => {
+  const port = await freePort()
+  const origin = `http://127.0.0.1:${port}`
+  const server = spawn("node", [NodePath.join(import.meta.dirname, "serve.ts")], {
+    cwd: root,
+    env: { ...process.env, ...env, PORT: String(port) },
+    stdio: ["ignore", "ignore", "inherit"]
+  })
+  const exited = new Promise((resolve) => server.once("exit", resolve))
+  const stop = async () => {
+    if (server.exitCode === null && server.signalCode === null) server.kill()
+    await exited
+  }
+  for (let tries = 0; !(await fetch(`${origin}/health`).then((r) => r.ok, () => false)); tries++) {
+    if (tries > 300 || server.exitCode !== null) {
+      await stop()
+      throw new Error(`Aruvi didn't start on ${origin}`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return { origin, stop }
+}
+
+export const aruviCommand = (...args: Array<string>): [string, Array<string>] => ["node", [NodePath.join(root, "apps/cli/dist/aruvi.js"), ...args]]
+
+export interface Run {
+  readonly status: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+export const terminal = () => {
+  const config = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "aruvi-cli-"))
+  const env = (extra: Record<string, string>) => ({ ...process.env, XDG_CONFIG_HOME: config, NO_COLOR: "1", ...extra })
+  const run = (args: Array<string>, options: { env?: Record<string, string>; onStderr?: (text: string) => void } = {}) =>
+    new Promise<Run>((resolve, reject) => {
+      const [command, commandArgs] = aruviCommand(...args)
+      const child = spawn(command, commandArgs, { cwd: root, env: env(options.env ?? {}), stdio: ["ignore", "pipe", "pipe"] })
+      let stdout = ""
+      let stderr = ""
+      child.stdout.on("data", (chunk) => (stdout += chunk))
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk
+        options.onStderr?.(stderr)
+      })
+      child.once("error", reject)
+      child.once("close", (status) => resolve({ status, stdout: stdout.trim(), stderr: stderr.trim() }))
+    })
+  return {
+    config,
+    signInFile: NodePath.join(config, "aruvi", "config.json"),
+    run,
+    ok: async (...args: Array<string>) => {
+      const result = await run(args)
+      if (result.status !== 0) throw new Error(`aruvi ${args.join(" ")} failed (${result.status}): ${result.stderr}`)
+      return result.stdout
+    },
+    json: async <T = any>(...args: Array<string>) => {
+      const result = await run([...args, "--json"])
+      if (result.status !== 0) throw new Error(`aruvi ${args.join(" ")} failed (${result.status}): ${result.stderr}`)
+      return JSON.parse(result.stdout) as T
+    },
+    saveSignIn: (url: string, tokens: { access_token: string; refresh_token?: string; expires_in?: number }) => {
+      NodeFs.mkdirSync(NodePath.join(config, "aruvi"), { recursive: true })
+      NodeFs.writeFileSync(NodePath.join(config, "aruvi", "config.json"), JSON.stringify({
+        url,
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token ?? null,
+        expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000
+      }), { mode: 0o600 })
+    },
+    remove: () => NodeFs.rmSync(config, { recursive: true, force: true })
+  }
+}
+
+const form = (fields: Record<string, string>): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/x-www-form-urlencoded" },
+  body: new URLSearchParams(fields).toString()
+})
+
+export const requestDeviceCode = async (origin: string, resource = `${origin}/api/v1`) => {
+  const response = await fetch(`${origin}/api/auth/device/code`, form({ client_id: "aruvi-cli", scope: "openid offline_access", resource }))
+  if (!response.ok) throw new Error(`Asking for a device code failed: ${response.status} ${await response.text()}`)
+  return await response.json() as { device_code: string; user_code: string; verification_uri: string; verification_uri_complete: string }
+}
+
+export const deviceTokens = async (origin: string, deviceCode: string) => {
+  const response = await fetch(`${origin}/api/auth/oauth2/token`, form({
+    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+    device_code: deviceCode,
+    client_id: "aruvi-cli"
+  }))
+  if (!response.ok) throw new Error(`Getting tokens failed: ${response.status} ${await response.text()}`)
+  return await response.json() as { access_token: string; refresh_token?: string; expires_in?: number }
+}
+
+export const connectAgent = async (who: Person, resource?: string) => {
+  const code = await requestDeviceCode(who.origin, resource)
+  await who.json(`/api/auth/device?user_code=${code.user_code}`)
+  const approved = await who.json("/api/auth/device/approve", { method: "POST", body: { userCode: code.user_code } })
+  if (approved.status !== 200) throw new Error(`Approving the device failed: ${approved.status}`)
+  return deviceTokens(who.origin, code.device_code)
+}
+
+export const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+  "base64"
+)
+
+export const pdf = Buffer.from(`%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj
+4 0 obj<</Length 50>>stream
+BT /F1 18 Tf 20 50 Td (Kaveri river delta) Tj ET
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF`)
+
+export const upload = (who: Person, bytes: Uint8Array, name: string, type = "application/octet-stream", fields: Record<string, string> = {}) => {
+  const body = new FormData()
+  body.append("file", new File([new Uint8Array(bytes)], name, { type }))
+  for (const [key, value] of Object.entries(fields)) body.append(key, value)
+  return who.fetch("/api/v1/items/files", { method: "POST", body })
+}
+
+export const eventually = async <T>(check: () => Promise<T | undefined>, ms = 15_000): Promise<T> => {
+  const until = Date.now() + ms
+  for (;;) {
+    const value = await check()
+    if (value !== undefined) return value
+    if (Date.now() > until) throw new Error("Timed out waiting")
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+/**
+ * The files in a `.tar.gz`, by path. Reads ustar and PAX headers, which is
+ * how Aruvi stores names outside ASCII.
+ */
+export const untar = (gzipped: Uint8Array) => {
+  const tar = NodeZlib.gunzipSync(gzipped)
+  const files = new Map<string, Buffer>()
+  const text = (from: number, length: number) => tar.subarray(from, from + length).toString("utf8").replace(/\0.*$/s, "")
+  let paxPath: string | undefined
+  for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0;) {
+    const name = text(offset, 100)
+    const prefix = text(offset + 345, 155)
+    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
+    const type = String.fromCharCode(tar[offset + 156]!)
+    const body = tar.subarray(offset + 512, offset + 512 + size)
+    if (type === "x") {
+      paxPath = /\d+ path=(.*)\n/.exec(body.toString("utf8"))?.[1]
+    } else {
+      if (type === "0" || type === "\0") files.set(paxPath ?? (prefix === "" ? name : `${prefix}/${name}`), Buffer.from(body))
+      paxPath = undefined
+    }
+    offset += 512 + Math.ceil(size / 512) * 512
+  }
+  return files
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@aruvi/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts",
+    "./test/*": "./test/*.ts"
+  },
+  "dependencies": {
+    "@aruvi/api": "workspace:*",
+    "@effect/sql-sqlite-do": "4.2.0",
+    "defuddle": "0.19.13",
+    "effect": "4.2.0",
+    "linkedom": "0.18.15",
+    "marked": "18.4.0",
+    "turndown": "7.2.5",
+    "unpdf": "2.2.3"
+  }
+}

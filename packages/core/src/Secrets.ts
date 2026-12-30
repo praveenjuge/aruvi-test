@@ -1,0 +1,17 @@
+import { Context, Effect, Layer, Redacted } from "effect"
+import { SecureRandom } from "effect/crypto"
+import { Base64Url } from "effect/encoding"
+import { installSecret } from "./Platform.ts"
+
+export class Secrets extends Context.Service<Secrets, {
+  readonly installSecret: Redacted.Redacted<string>
+}>()("aruvi/Secrets") {
+  static readonly layer = Layer.effect(
+    Secrets,
+    Effect.gen(function*() {
+      const random = yield* SecureRandom.SecureRandom
+      const secret = yield* installSecret(Effect.map(random.randomBytes(48), Base64Url.encode))
+      return Secrets.of({ installSecret: Redacted.make(secret) })
+    })
+  )
+}

@@ -1,0 +1,59 @@
+import { AppConfig } from "@aruvi/core/AppConfig"
+import { DurableStorage, FilesBucket, HttpServicesLive, meterWrites } from "@aruvi/core/Platform"
+import { Backups } from "@aruvi/core/ops/Backups"
+import { WriteQuota } from "@aruvi/core/WriteQuota"
+import { Cause, Effect, Layer, Logger, Scope } from "effect"
+import { version } from "../../../package.json"
+import { backUp, loadBackup } from "./Backup.ts"
+
+export interface Site {
+  readonly handler: (request: Request) => Promise<Response>
+  readonly dispose: () => Promise<void>
+}
+
+const DAY = 86_400_000
+
+export const openHome = async (options: {
+  readonly storage: DurableObjectStorage
+  readonly files: R2Bucket
+  readonly backups: string
+  readonly rowsLeft: (written: number, day: number) => number
+}) => {
+  const { files } = options
+  const meter = await meterWrites(options.storage, options.rowsLeft)
+  const restored = await loadBackup(options.storage, files, options.backups)
+  const { storage } = meter
+  const backups: Backups["Service"] = {
+    make: () => meter.whileBackingUp(() => backUp(options.storage, files, options.backups)),
+    due: () => {
+      const changedAt = meter.changedAt()
+      return changedAt === null ? Number.POSITIVE_INFINITY : changedAt + DAY
+    }
+  }
+  return {
+    storage,
+    meter,
+    backups,
+    restored,
+    wakeBy: async (time: number) => {
+      if (time === Number.POSITIVE_INFINITY) return
+      const alarm = await storage.getAlarm()
+      if (alarm === null || alarm > time) await storage.setAlarm(time)
+    },
+    platform: Layer.mergeAll(
+      Layer.succeed(AppConfig, AppConfig.of({ version })),
+      HttpServicesLive,
+      Logger.layer([Logger.consoleJson]),
+      Layer.succeed(DurableStorage, storage),
+      Layer.succeed(FilesBucket, files),
+      Layer.succeed(WriteQuota, meter.quota),
+      Layer.succeed(Backups, backups)
+    )
+  }
+}
+
+/** Never closed: Cloudflare stops the object without a word, and SQLite keeps what was written. */
+export const startServices = <A, E>(services: Layer.Layer<A, E>) => Effect.runPromise(Layer.buildWithScope(services, Scope.makeUnsafe()))
+
+/** Cloudflare logs every request already. What it can't see is why one broke. */
+export const logBreak = (cause: Cause.Cause<unknown>) => Cause.hasDies(cause) ? Effect.logError("A request broke.", cause) : Effect.void

@@ -1,0 +1,9 @@
+{
+  "name": "@aruvi/scripts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0"
+  }
+}

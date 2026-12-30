@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.data/
+*.sqlite
+*.sqlite-*
+test-results/
+.e2e/
+.DS_Store
+.env
+.env.*
+.claude/worktrees/
+.claude/settings.local.json
+# Libraries from before 0.2.0, so an old checkout never commits one.
+aruvi-data/
+.cloudflare/
+.tsbuild/
+dist-dev/
+.dev-account
+.wrangler/
+.dev.vars
+wrangler.copy.json

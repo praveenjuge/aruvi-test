@@ -1,0 +1,64 @@
+---
+title: Save and read
+description: Saving links, notes and files, the Read later queue, highlights and feeds.
+sidebar:
+  icon: bookmark
+---
+
+## Save
+
+- **Add** in the sidebar takes links (one per line), a note, and images or PDFs you drop, paste or choose, all into one folder with the same tags.
+- **Paste a link** anywhere in the app. Aruvi spots a link you already have, even with tracking parameters or `www.`, and saving it again moves it to the top.
+- **Drop images or PDFs** onto the window, up to 50 MB each.
+- **Write a Markdown note** from the command palette (⌘K or Ctrl+K).
+- **Save a YouTube video** and its captions are kept as the video's text, so you can search what was said.
+- **Save from [sites people share most](#sites-aruvi-knows)** and Aruvi reads them through the site's own API.
+
+Each link you save also keeps a **snapshot**: one HTML file of the page as it was, with its images, styles and fonts inside, so it still opens after the link dies. Open it with **Open snapshot** under **⋯** on the item's page. Snapshots never run the page's scripts, and stop at 10 MB, leaving out images that don't fit. Turn them off in **Settings › Data**.
+
+Aruvi checks each saved link about once a month. When a page is gone two checks in a row, the link is marked **Broken link**, and `is:broken` finds them all. On a broken link, or one that couldn't be fetched, **Get the Wayback Machine's copy** reads the page's text from the Internet Archive's copy closest to when you saved it.
+
+The [browser extension](/extension) saves a page as your browser shows it, so articles behind a sign-in come through whole. On Android, install Aruvi from Chrome's **Add to home screen** and it joins the share sheet. Coming from another app? [Bring your bookmarks](/move-in).
+
+## Sites Aruvi knows
+
+These are read through the site's own API, so you get more than the page shows. Every other page is read as it is.
+
+| Kind | Sites |
+| --- | --- |
+| Code | GitHub repositories, issues, pull requests, releases and gists, GitLab |
+| Packages and models | npm, PyPI, crates.io, Docker Hub, Hugging Face |
+| Papers | arXiv with the full text, bioRxiv, medRxiv, and any DOI |
+| Discussions, with top comments | Hacker News, Reddit, Lobsters, Stack Exchange |
+| Posts and articles | X, Bluesky, Mastodon, DEV |
+| Video and audio | YouTube with its captions, Vimeo, Apple Podcasts |
+
+## Read later
+
+Press **Read later** on any item, or on a selection, to queue it. **Read later** in the sidebar lists the queue, and links show about how many minutes they take to read. **Mark read** or **Archive** takes an item out.
+
+Read later also works offline. While the app is open, Aruvi keeps your 60 newest Read later items on the device, with their text, and any page you've opened recently. Without a connection, the app opens as usual and says it's offline; changes need a connection. Signing out removes what was kept.
+
+## Remind me
+
+Set **Remind me** in an item's details to tomorrow morning, a few days, a week or a month from now. At 9 that morning it comes back to the top of Read later, out of the archive if you'd archived it. The change shows in Activity as Reminder, so you can undo it. `is:reminder` finds items waiting on one.
+
+## Read and highlight
+
+An item's page is for reading. Its folder, tags, reminder, note, highlights and summary sit beside it in the **details**. Close them with the button in the corner or `i` and they stay closed until you open them again. On a phone, the same button brings them up from the bottom.
+
+At the end of a page, **Archive** or **Read later** it, or go to the next item in the list you came from.
+
+Select a passage to **Highlight** it, or **Add note** to say why it matters. Highlights sit in the details with their notes, show up in search, and come along in exports and to your agents. `is:highlighted` finds every item you've marked. Removing one can be undone.
+
+**Listen**, under **⋯**, reads the page aloud with your browser's own voice; nothing leaves your device.
+
+## Shuffle
+
+**Shuffle** in the sidebar shows one old save at a time, from more than two weeks ago, so you can decide what to do with it: **Keep** (K), **Read later** (L), **Archive** (A) or **Trash** (#). Pinned items and ones in Read later don't come up, and kept ones rest for three months. Switch to **Highlights** to look back at a passage you marked, at random; **Another** (N) shows the next.
+
+## Feeds
+
+**Settings › Automation** follows blogs and news sites. Press **Follow a site**, paste a site's address, or its RSS or Atom feed, and pick a folder and whether new posts go to Read later. Aruvi saves the latest three posts right away, then checks every hour and saves new ones as links. Each check is one change in Activity under the feed's name, so you can undo it, and a post you delete or undo doesn't come back. **Check now**, under **⋯**, looks straight away. A feed that stops working shows why.
+
+Paste `github.com/you?tab=stars` for your GitHub stars, or `news.ycombinator.com/favorites?id=you` for your Hacker News favourites. Aruvi saves the first page of them (up to 100 stars or 30 favourites), then new ones each hour.

@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["node"], "lib": ["ES2024", "DOM"], "rootDir": "../.." },
+  "include": ["."],
+  "exclude": [".e2e", "node_modules"]
+}

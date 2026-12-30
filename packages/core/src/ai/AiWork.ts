@@ -1,0 +1,167 @@
+import { Clock, Effect, Schema } from "effect"
+import { Digest } from "effect/crypto"
+import { SqlClient, type SqlError } from "effect/sql"
+import { estimateTokens } from "../agents/ContextPack.ts"
+import { decodeRows } from "../Database.ts"
+import { ItemType } from "@aruvi/api/domain/Item"
+import { Files } from "../files/Files.ts"
+import type { AiJob } from "../jobs/Jobs.ts"
+import { Jobs } from "../jobs/Jobs.ts"
+import { Library } from "../library/Library.ts"
+import { UserSettings } from "../UserSettings.ts"
+import { queueRules } from "../rules/Queue.ts"
+import { Ai } from "./Ai.ts"
+import type { AiJobs } from "@aruvi/api/domain/AiSettings"
+import { LibraryTerms } from "../Terms.ts"
+import { type AiFailed, CHAT_MODEL, DIMENSIONS, EMBEDDING_MODEL, MAX_AI_IMAGE } from "./WorkersAi.ts"
+import { chunkText, replaceChunks } from "./Vectors.ts"
+
+const encoder = new TextEncoder()
+
+const sha256 = Effect.fnUntraced(function*(text: string) {
+  return yield* (yield* Digest.Digest).digestHex(Digest.sha256, encoder.encode(text))
+})
+
+const ContentRow = Schema.Struct({
+  type: ItemType,
+  title: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  note: Schema.String,
+  summary: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  markdown: Schema.NullOr(Schema.String),
+  file_id: Schema.NullOr(Schema.String),
+  summarized_hash: Schema.NullOr(Schema.String),
+  captioned_hash: Schema.NullOr(Schema.String),
+  embedded_hash: Schema.NullOr(Schema.String)
+})
+type ContentRow = typeof ContentRow.Type
+const decodeContentRows = decodeRows(ContentRow)
+
+/** Part of each content hash, from when other companies' AI was a choice. Changing it makes every library's AI work run again. */
+const PROVIDER = "workers-ai"
+
+const enrichSource = (row: ContentRow) => (row.type === "note" ? row.note : row.markdown ?? "").trim()
+
+const embedSource = (row: ContentRow) =>
+  [row.title, row.summary ?? "", row.note, row.markdown ?? ""].map((part) => part.trim()).filter((part) => part !== "").join("\n\n")
+
+const loadRow = Effect.fnUntraced(function*(itemId: string) {
+  const sql = yield* SqlClient.SqlClient
+  const [row] = yield* sql`
+    SELECT i.type, i.title, i.url, i.note, i.summary, i.state, c.markdown, c.summarized_hash, c.captioned_hash,
+      c.embedded_hash, f.id AS file_id
+    FROM items i LEFT JOIN item_content c ON c.item_id = i.id LEFT JOIN files f ON f.item_id = i.id AND f.kind = 'original'
+    WHERE i.id = ${itemId}
+  `.pipe(Effect.flatMap(decodeContentRows))
+  return row
+})
+
+const caption = Effect.fnUntraced(function*(running: AiJobs, job: AiJob, row: ContentRow) {
+  // Cloudflare's models read images, but not PDFs.
+  if (!running.captions || row.file_id === null || row.type !== "image") return
+  const hash = yield* sha256(`${PROVIDER}|${CHAT_MODEL}|${row.file_id}`)
+  if (row.captioned_hash === hash) return
+  const files = yield* Files
+  const image = yield* files.ofItem(job.itemId)
+  if (image === undefined || image.size > MAX_AI_IMAGE) return
+  const result = yield* (yield* Ai).caption({ mimeType: image.mimeType, bytes: yield* image.bytes })
+  const markdown = [result.caption, result.text].filter((part) => part !== "").join("\n\n")
+  const sql = yield* SqlClient.SqlClient
+  const now = yield* Clock.currentTimeMillis
+  yield* sql`
+    UPDATE item_content SET markdown = ${markdown}, word_count = ${markdown.split(/\s+/).filter(Boolean).length},
+      captioned_hash = ${hash}, fetch_status = 'ok', fetch_error = NULL, fetched_at = ${now}
+    WHERE item_id = ${job.itemId}
+  `
+  yield* (yield* Ai).recordUsage("caption", result.tokens)
+  yield* (yield* Library).itemsChanged([job.itemId])
+  const jobs = yield* Jobs
+  yield* jobs.ai({ ...job, kind: "enrich" })
+  yield* jobs.ai({ ...job, kind: "embed" })
+})
+
+const enrich = Effect.fnUntraced(function*(running: AiJobs, job: AiJob, row: ContentRow) {
+  if (!running.summaries && !running.tags) return
+  const text = enrichSource(row)
+  if (text.length < 40) return
+  const hash = yield* sha256(`${PROVIDER}|${CHAT_MODEL}|${text}`)
+  if (row.summarized_hash === hash) return
+  const library = yield* Library
+  const existingTags = (yield* library.listTags).map((tag) => tag.name)
+  const settings = yield* (yield* UserSettings).get
+  const input = { title: row.title, url: row.url, text, existingTags, instructions: settings.aiInstructions, existingTagsOnly: settings.aiExistingTagsOnly }
+  const result = yield* (yield* Ai).enrich(input, {
+    summary: running.summaries,
+    tags: running.tags
+  })
+  const sql = yield* SqlClient.SqlClient
+  const now = yield* Clock.currentTimeMillis
+  yield* Effect.gen(function*() {
+    if (result.summary !== null) {
+      yield* sql`UPDATE items SET summary = ${result.summary}, updated_at = ${now} WHERE id = ${job.itemId}`
+    }
+    yield* sql`UPDATE item_content SET summarized_hash = ${hash} WHERE item_id = ${job.itemId}`
+  }).pipe(sql.withTransaction)
+  if (result.tags.length > 0) {
+    yield* library.addAiTags(job.itemId, result.tags)
+    yield* queueRules(sql, yield* Jobs)([job.itemId], `tagged:${job.itemId}`)
+  }
+  yield* (yield* Ai).recordUsage("summary", result.tokens)
+  yield* library.itemsChanged([job.itemId])
+  yield* (yield* Jobs).ai({ ...job, kind: "embed" })
+})
+
+const embed = Effect.fnUntraced(function*(running: AiJobs, job: AiJob, row: ContentRow) {
+  if (!running.embeddings) return
+  const text = embedSource(row)
+  if (text === "") return
+  const hash = yield* sha256(`${PROVIDER}|${EMBEDDING_MODEL}|${DIMENSIONS}|${text}`)
+  if (row.embedded_hash === hash) return
+  const passages = chunkText(text).map((passage, index) => index === 0 || row.title === "" ? passage : `${row.title}\n\n${passage}`)
+  const vectors = yield* (yield* Ai).embed(passages)
+  const sql = yield* SqlClient.SqlClient
+  yield* Effect.gen(function*() {
+    yield* replaceChunks({ itemId: job.itemId, model: EMBEDDING_MODEL, vectors })
+    yield* sql`UPDATE item_content SET embedded_hash = ${hash} WHERE item_id = ${job.itemId}`
+  }).pipe(sql.withTransaction)
+  yield* (yield* Ai).recordUsage("embedding", estimateTokens(passages.join("")))
+  yield* (yield* Library).itemsChanged([job.itemId])
+})
+
+/**
+ * Runs one AI job. Every step checks a content hash first, so running a job
+ * twice, or after nothing changed, costs nothing. Rate limits and outages
+ * fail the job so the queue retries it later; other errors are logged.
+ */
+export const runAiJob = Effect.fn("AiWork.run")(function*(job: AiJob, attempt: number, maxAttempts: number) {
+  const running = (yield* LibraryTerms).current().ai
+  if (running === null) return
+  const row = yield* loadRow(job.itemId)
+  if (row === undefined || row.state === "trashed") return
+  const step: Effect.Effect<void, AiFailed | SqlError.SqlError, Ai | Digest.Digest | Files | Jobs | Library | SqlClient.SqlClient | UserSettings> =
+    job.kind === "caption" ? caption(running, job, row) : job.kind === "enrich" ? enrich(running, job, row) : embed(running, job, row)
+  yield* step.pipe(
+    Effect.catchTag("AiFailed", (error: AiFailed) =>
+      error.retryable && attempt < maxAttempts
+        ? Effect.fail(error)
+        : Effect.logWarning(`AI ${job.kind} skipped for an item: ${error.message}`)
+    )
+  )
+})
+
+export const runBackfill = Effect.gen(function*() {
+  const sql = yield* SqlClient.SqlClient
+  const jobs = yield* Jobs
+  const rows = yield* sql<{ id: string; type: string }>`
+    SELECT id, type FROM items WHERE state != 'trashed' ORDER BY saved_at DESC
+  `
+  for (const row of rows) {
+    if (row.type === "image") yield* jobs.ai({ itemId: row.id, kind: "caption" })
+    else {
+      yield* jobs.ai({ itemId: row.id, kind: "enrich" })
+      yield* jobs.ai({ itemId: row.id, kind: "embed" })
+    }
+  }
+  yield* Effect.logInfo(`Queued AI work for ${rows.length} items`)
+}).pipe(Effect.withSpan("AiWork.backfill"))

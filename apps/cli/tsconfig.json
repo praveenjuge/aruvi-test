@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "types": ["node"], "lib": ["ES2024", "DOM"], "rootDir": "." },
+  "references": [{ "path": "../../packages/api" }],
+  "include": ["src", "test", "scripts"]
+}

@@ -1,0 +1,103 @@
+---
+title: CLI
+description: Save, search and organize your library from a terminal with the aruvi command.
+sidebar:
+  icon: terminal
+---
+
+```bash
+npm install -g aruvi-cli
+```
+
+To run it without installing, write `npx aruvi-cli` in place of `aruvi` in any command below. It needs [Node](https://nodejs.org) 22.18 or newer, and talks to your Aruvi over its [REST API](/api).
+
+## Sign in
+
+```bash
+aruvi login aruvi.example.com   # add --no-browser on a headless machine
+aruvi whoami
+aruvi logout
+```
+
+Check that the browser shows the same code as your terminal, then choose **Connect**. Addresses default to HTTPS, except `localhost`; don't use plain HTTP for a remote server. The sign-in lives in `~/.config/aruvi/config.json`.
+
+## Save
+
+| Command | Saves |
+| --- | --- |
+| `aruvi save https://example.com/post` | A link |
+| `aruvi save ~/Downloads/paper.pdf` | An image or PDF |
+| `aruvi save --note "Call the bakery"` | A note |
+| `pbpaste \| aruvi save -` | A note from standard input |
+
+Any of them take `--title`, `--note`, `--tag` (repeatable) and `--folder work/design`. `aruvi import bookmarks.html` brings in a bookmarks file, a CSV or JSON export (Pocket, Instapaper, Raindrop, Pinboard, Wallabag, Omnivore and the like) or a list of addresses as one undoable change.
+
+## Find and read
+
+```bash
+aruvi search effect tag:typescript    # same filters as the app
+aruvi search --folder work --state archived --limit 50
+aruvi search is:later                 # your Read later queue
+aruvi search is:pinned                # your pinned items
+aruvi search --folder reading --sort oldest   # or title, site, updated
+aruvi search -- is:untagged -type:note  # untagged, leaving out notes; -- before - filters
+aruvi get 3f9c0a12                    # short or full id
+aruvi related 3f9c0a12                # items about the same thing
+aruvi context --folder research --max-tokens 20000 | pbcopy
+```
+
+## Change things
+
+```bash
+aruvi edit 3f9c0a12 --title "Better title" --tag reading --untag later --folder work
+aruvi edit 3f9c0a12 --archive         # --no-archive brings it back
+aruvi edit 3f9c0a12 --later           # --no-later marks it read
+aruvi edit 3f9c0a12 --pin             # --no-pin unpins it
+aruvi edit 3f9c0a12 --remind 7        # back in Read later in 7 days; a date or none works too
+aruvi shuffle                         # an old save at random; aruvi keep <id> keeps it
+aruvi edit 3f9c0a12 --url https://example.com/moved   # fetches the new page
+aruvi edit 3f9c0a12 --cover cover.png # or an image's address; none for the page's own
+aruvi refetch 3f9c0a12                # fetch a link again
+aruvi refetch 3f9c0a12 --wayback      # read a gone page from the Wayback Machine
+aruvi trash 3f9c0a12 && aruvi restore 3f9c0a12
+aruvi delete 3f9c0a12                 # for good, asks first; also empty-trash
+
+aruvi folders create work/design      # also ls, rename, move, delete
+aruvi folders create Reading --search "tag:reading is:active"   # a smart folder
+aruvi folders search Reading "tag:reading type:pdf"            # change its search
+aruvi tags rename later someday       # also ls, delete, keep
+aruvi tags tidy                       # look-alike tags and ones used once
+aruvi tags merge ux ui-ux --into ui   # several tags into one
+aruvi rules add site:github.com --tag code --folder dev --run   # also ls, run, on, off, delete
+aruvi feeds add https://example.com/blog --folder news --later  # also ls, check, delete
+
+aruvi activity
+aruvi highlights                      # passages you marked, with notes; --item for one item's
+aruvi undo [change-id]                # your latest change if left out
+aruvi redo [change-id]                # your last undo if left out
+```
+
+`--folder /` means the top level. Every change takes `--reason`, shown in your activity log.
+
+## Export and scripts
+
+```bash
+aruvi export markdown
+aruvi export bookmarks -o bookmarks.html
+aruvi export logseq                       # pages for a Logseq graph
+aruvi export csv                          # one row an item, for Notion or a spreadsheet
+aruvi export epub --folder reading        # Read later, or a folder, as an e-book
+aruvi search tag:reading --json | jq -r '.items[].url'
+aruvi --completions zsh > "${fpath[1]}/_aruvi"   # also bash, fish
+```
+
+## Sync to a Markdown folder
+
+```bash
+aruvi sync ~/Notes/Aruvi           # write or update the folder once
+aruvi sync ~/Notes/Aruvi --watch   # keep it in sync, every 5 minutes (--every 10)
+```
+
+`aruvi sync` keeps your library as Markdown files in a folder, such as an Obsidian vault, with folders as folders and details in the frontmatter. After the first run it only writes what changed, moves files when items move, and removes items you've trashed. Aruvi's side wins: an edit made in the folder is replaced the next time that item changes. It keeps what it wrote in `.aruvi-sync.json` and never touches other files.
+
+Every command takes `--json`. Scripts must pass `--yes` to `delete` and `empty-trash`. Errors go to standard error with exit code 1. `aruvi --help` lists every flag, and `aruvi --wizard` builds a command interactively.

@@ -1,0 +1,49 @@
+---
+title: Bring your bookmarks
+description: Move your saved links into Aruvi from a browser or another bookmarking or read-later app, with their folders, tags and notes.
+sidebar:
+  icon: import
+---
+
+Everything comes in through **Import** in **Settings › Data**, or `aruvi import <file>`. Aruvi works out the format from the file, so the steps below are only about getting the file out of where your links are now. One import takes up to 50,000 links and 64 MB, and it's one change you can undo.
+
+## What comes along
+
+| From the file | Becomes |
+| --- | --- |
+| Folders, collections, lists | Folders, nested the same way |
+| Tags or labels | Tags |
+| Notes, descriptions, excerpts | The item's note |
+| The date it was saved | Its saved date, so **Newest** keeps the old order |
+| Archived or read | Archived |
+| Favourite, starred, important | Pinned |
+
+Links you've already saved aren't saved twice; they just get the file's tags. Each new link's page is fetched after the import, so a big library fills in its text, images and summaries over the following minutes or hours.
+
+## From a browser
+
+Every browser can export its bookmarks as one HTML file, with folders.
+
+- **Chrome, Edge, Brave, Arc, Vivaldi:** open the bookmark manager (⌘⌥B on a Mac, Ctrl+Shift+O elsewhere), then its **⋮** menu, then **Export bookmarks**.
+- **Firefox:** **Bookmarks › Manage bookmarks**, then **Import and Backup › Export Bookmarks to HTML**.
+- **Safari:** **File › Export › Bookmarks**.
+
+With the [browser extension](/extension), **Import bookmarks** at the bottom of its menu does this in one step.
+
+## From a read-later or bookmarking app
+
+Most apps have an export in their settings. Pick whichever of these it offers:
+
+- **A bookmarks HTML file** (Pocket, Raindrop, Pinboard and others): folders and tags come along.
+- **CSV** (Pocket, Instapaper, Raindrop): Aruvi reads the columns it recognises, such as `url`, `title`, `tags`, `folder`, `note`, `created` and `status`. "Unread", "Archive" and "Starred" folders become states, not folders.
+- **JSON** (Pinboard, Wallabag, Omnivore and others): a list of links with a `url` or `href`, at the top level or under a key such as `bookmarks`.
+- **A plain list** of addresses, one a line, in a `.txt` file.
+
+If an export comes as a `.zip`, unzip it and import the file inside. If an app splits its export into several files, import each one.
+
+## Afterwards
+
+- **Settings › Tags & folders** finds tags that are spelled two ways and ones used once, now that two libraries are one.
+- [Feeds](/using#feeds) keep pulling in blogs, GitHub stars and Hacker News favourites.
+- [Rules](/organize#rules) file and tag what you save from here on.
+- `is:untagged` and `is:unfiled` find what came in bare. An [agent](/agents#things-to-ask) can sort them for you.
